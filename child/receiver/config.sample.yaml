@@ -1,0 +1,41 @@
+# Nome univoco di questa figlia: la madre tiene una sola connessione per vps_id
+vps_id: child_1
+
+# Indirizzo della madre, con la porta websocket_port del suo config
+mother_url: "ws://IP_MADRE:8765"
+
+# Uno dei token elencati in auth_tokens nel config della madre
+auth_token: "your_auth_token_here"
+
+# Ogni quanti secondi inviare lo stato delle coppie alla madre
+status_interval: 5
+
+# COPPIE PROP/BROKER
+# Ogni coppia ha il suo volume ratio, calcolato come (recovery_amount * 10) / challenge_amount.
+#
+# Esempio: recovery 1000, challenge 100000 -> ratio 0.1
+# Master 1.0 lotto -> prop 1.0 lotto, broker 0.1 lotti
+#
+# Ogni conto usa una sua installazione di MT5, quindi i path devono essere tutti diversi.
+# Nei path usare / invece di \, che tra virgolette doppie viene letta come escape.
+
+pairs:
+  - pair_id: pair_1
+
+    # Volume ratio di QUESTA coppia
+    recovery_amount: 1000
+    challenge_amount: 100000
+
+    # Conto PROP (copia il master 1:1)
+    prop_login: 12345678
+    prop_password: "your_prop_password"
+    prop_server: "PropFirm-Server"
+    prop_path: "C:/MT5_Prop1/terminal64.exe"
+    prop_symbol: "XAUUSD"
+
+    # Conto BROKER (direzione opposta, TP e SL scambiati)
+    broker_login: 87654321
+    broker_password: "your_broker_password"
+    broker_server: "Broker-Server"
+    broker_path: "C:/MT5_Broker1/terminal64.exe"
+    broker_symbol: "XAUUSD"
