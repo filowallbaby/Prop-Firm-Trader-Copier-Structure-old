@@ -1,27 +1,20 @@
-# PropTrade: un master MT5, due conti per coppia
+# PropTrade
 
-Ho scritto PropTrade per copiare le operazioni del mio conto master. Un esempio con i valori della [configurazione di prova](child/receiver/config.sample.yaml): se il master apre **1 lotto long**, il conto prop apre **1 lotto long** e il broker **0,1 lotti short**. Quando il master chiude la posizione, il programma prova a chiuderle entrambe. Nei log e nella dashboard trovi il nome PropTrade.
+Uso PropTrade per copiare le operazioni del mio conto MT5. Con la configurazione di esempio, se apro un lotto long sul master, il programma ne apre uno long sul conto prop e 0,1 short sul broker. Quando chiudo sul master, prova a chiudere anche le altre due posizioni.
 
-Sulla VPS del master gira la [madre](mother/orchestrator). Controlla un solo simbolo e manda alle [figlie](child/receiver) un messaggio quando vede un'apertura, una chiusura totale o un cambio di take profit o stop loss. Ogni figlia gestisce le coppie prop/broker della sua VPS. Ogni conto ha un terminale MT5 e un processo propri: la libreria Python può lavorare con un solo terminale per processo.
+Sulla VPS del master gira la [madre](mother/orchestrator). Guarda le posizioni aperte su un solo simbolo, per esempio l'oro, e avvisa le [figlie](child/receiver) quando ne apro o chiudo una o cambio il take profit o lo stop loss. Ogni figlia esegue la copia sulle coppie prop/broker della sua VPS.
 
-## Da dove vengono gli 0,1 lotti
+## Perché sul broker arriva un decimo di lotto?
 
-Per ogni coppia, il volume del broker è quello del master moltiplicato per `(recovery_amount * 10) / challenge_amount`. Nell'esempio, `1000 * 10 / 100000 = 0,1` (nel file YAML i decimali si scrivono col punto). A parità di dimensione del contratto, a una perdita del 10% sul capitale della challenge corrisponderebbe sul broker un guadagno di circa `recovery_amount`, prima di spread, commissioni e swap.
+Nella [coppia di esempio](child/receiver/config.sample.yaml), `recovery_amount` vale 1000 e `challenge_amount` vale 100000. Il moltiplicatore del broker è `(1000 * 10) / 100000`, cioè 0,1. L'idea è che, a parità di dimensione del contratto, una perdita del 10% sulla challenge corrisponda sul broker a un guadagno vicino a `recovery_amount`. Il conto non tiene conto di spread, commissioni e swap. Inoltre ogni terminale arrotonda il volume al passo consentito e rispetta i lotti minimi e massimi: se il calcolo dà 0,003 ma il minimo è 0,01, sul broker parte 0,01.
 
-Il conto prop copia il take profit e lo stop loss del master. Sul broker sono scambiati perché il verso è opposto: se il master imposta solo il take profit, il broker riceve solo lo stop loss. Vale anche per le modifiche successive.
+Sul prop, take profit e stop loss restano quelli del master. Sul broker sono scambiati: se sul master imposto solo il take profit, il broker riceve solo lo stop loss. Funziona così anche quando modifico una posizione già aperta.
 
-Prima di inviare un ordine, ogni conto adatta i lotti al minimo, al massimo e al passo consentiti dal proprio broker, arrotondando per difetto al passo. Se il minimo è 0,01 lotti, con un ordine molto piccolo il rapporto effettivo può quindi essere diverso da quello configurato.
+## Preparare le VPS
 
-Imposta `prop_symbol` e `broker_symbol` sullo stesso strumento di `master.symbol`: la figlia usa i nomi della coppia, non quello che arriva nel segnale. Se il broker chiama l'oro `XAUUSD.a`, `XAUUSDm` o `GOLD`, il worker prova alcune varianti. Al primo avvio controlla il nome scelto nel log o nella dashboard.
+Serve Windows con Python 3.10 o successivo. Installa un terminale MT5 per il master e **un terminale distinto per ogni conto** sulle figlie. Due worker sullo stesso `terminal64.exe` si cambierebbero il login a vicenda; la figlia controlla i percorsi e rifiuta quel config. Attiva Algo Trading sui terminali prop e broker.
 
-## Requisiti
-
-- Windows su ogni VPS: il pacchetto `MetaTrader5` esiste solo per Windows.
-- Python 3.10 o successivo.
-- Un'installazione separata di MetaTrader 5 per ogni conto: una per il master sulla madre e due per ogni coppia sulle figlie. Nel config va il percorso del `terminal64.exe` di ciascuna, e la figlia non parte se due conti usano lo stesso percorso.
-- Algo Trading attivo nei terminali di prop e broker, altrimenti gli ordini vengono rifiutati.
-
-Apri PowerShell nella cartella del progetto, su ogni VPS:
+Su ogni VPS, apri PowerShell nella cartella del progetto:
 
 ```powershell
 python -m venv .venv
@@ -29,142 +22,82 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-## Configurazione
+**Sulla madre**, prepara i token e copia il [config del master](mother/orchestrator/config.sample.yaml):
 
-### Token
-
-```
+```powershell
 python generate_tokens.py
+Copy-Item mother\orchestrator\config.sample.yaml mother\orchestrator\config.yaml
 ```
 
-Lo script chiede quante figlie ci sono e stampa la lista `auth_tokens` per la madre e la coppia `vps_id` / `auth_token` per ogni figlia. I token non vengono salvati, quindi vanno copiati subito nei config.
+Lo script chiede quante figlie ci sono. Copia la lista `auth_tokens` nel config della madre e consegna a ogni figlia il suo `vps_id` e il suo `auth_token`: lo script li stampa una volta e non li salva. Compila `master.login`, `master.password`, `master.server`, il percorso del terminale in `master.path` e il nome preciso dello strumento in `master.symbol`.
 
-### Madre
+Nell'esempio, le figlie si collegano alla porta 8765 (`websocket_port`); la dashboard e l'API usano la 8080 (`api_port`). Puoi cambiarle: devono essere diverse e comprese tra 1024 e 65535. Di default la madre controlla le posizioni ogni mezzo secondo (`check_interval`) e nei log si chiama `mother`.
 
-```
-cd mother\orchestrator
-copy config.sample.yaml config.yaml
-```
+**Su ciascuna figlia**, dalla stessa cartella:
 
-| Chiave | Significato |
-|---|---|
-| `vps_id` | nome della madre nei log, facoltativo (default `mother`) |
-| `master.login`, `master.password`, `master.server` | credenziali del conto master |
-| `master.path` | percorso del `terminal64.exe` del master |
-| `master.symbol` | simbolo da copiare, scritto esattamente come lo chiama il broker del master |
-| `websocket_port` | porta a cui si collegano le figlie (8765 nel sample) |
-| `api_port` | porta di REST API e dashboard (8080 nel sample) |
-| `check_interval` | secondi tra due controlli delle posizioni, facoltativo (default 0.5) |
-| `auth_tokens` | lista con un token per ogni figlia, anche quando la figlia è una sola; con la lista vuota l'autenticazione è disattivata |
-
-Le due porte devono essere diverse e comprese tra 1024 e 65535.
-
-### Figlia
-
-Su ogni VPS figlia:
-
-```
-cd child\receiver
-copy config.sample.yaml config.yaml
+```powershell
+Copy-Item child\receiver\config.sample.yaml child\receiver\config.yaml
 ```
 
-| Chiave | Significato |
-|---|---|
-| `vps_id` | nome della figlia, diverso per ogni VPS |
-| `mother_url` | indirizzo della madre, per esempio `ws://IP_MADRE:8765` |
-| `auth_token` | uno dei token in `auth_tokens` della madre |
-| `status_interval` | secondi tra due invii di stato alla madre, facoltativo (default 5) |
-| `pairs` | lista delle coppie prop/broker |
+Imposta il suo `vps_id`, il token e `mother_url` (per esempio `ws://IP_MADRE:8765` su rete privata). In `pairs`, dai a ogni coppia un `pair_id` diverso. Per ciascun conto servono login, password, server, percorso del terminale e simbolo: i nomi dei campi iniziano con `prop_` o `broker_`.
 
-Ogni coppia ha un `pair_id` univoco, `recovery_amount` e `challenge_amount` per il ratio, e i dati dei due conti: `prop_login`, `prop_password`, `prop_server`, `prop_path`, `prop_symbol` e gli stessi campi con prefisso `broker_`.
+Controlla soprattutto i simboli. La figlia usa `prop_symbol` e `broker_symbol` del suo config. Devono indicare lo stesso strumento di `master.symbol`, anche se un broker lo chiama `XAUUSD.a` e un altro `GOLD`. Il worker prova alcune varianti e scrive il nome scelto nel log e nella dashboard.
 
-All'avvio entrambi i programmi controllano il config e, se manca un campo o un valore non va bene, si fermano elencando gli errori. Un percorso di MT5 inesistente produce solo un avviso nel log.
+### Password e accesso alla rete
 
-### Config criptato (facoltativo)
+Puoi cifrare il config su ogni macchina. Dalla cartella del progetto, esegui **solo il comando per quella VPS**:
 
-Per non lasciare le password in chiaro sul disco, dalla cartella principale:
-
-```
+```powershell
 python encrypt_config.py mother\orchestrator\config.yaml
 python encrypt_config.py child\receiver\config.yaml
 ```
 
-Lo script scrive `config.enc` nella stessa cartella del file YAML e, se non esiste già, crea lì anche `config.key`. Quando trova `config.enc` il programma legge quello, quindi `config.yaml` si può cancellare. Per cambiare configurazione si ricrea `config.yaml` e si rilancia lo script con `--force`.
+Lo script scrive `config.enc` accanto al file YAML e crea `config.key` se manca. Il programma cerca prima il file cifrato. Dopo averlo verificato puoi togliere il YAML in chiaro; per aggiornare i dati, ricrealo e rilancia lo script con `--force`. La chiave deve restare privata: chi ha sia il file sia la chiave può leggere le password. I config locali, la chiave e i log sono già in `.gitignore`.
 
-`config.key` deve restare solo su quella macchina: senza chiave `config.enc` non si legge, ma chi ha anche la chiave può decriptarlo. Quando crea una chiave nuova, lo script ne restringe i permessi all'utente corrente.
+La dashboard e la REST API mostrano login, saldi e posizioni senza chiedere una password. Ascoltano su tutte le interfacce e accettano richieste da qualunque origine: tieni `api_port` chiusa a Internet e accedi via VPN o tunnel SSH. Per il collegamento alle figlie, `ws://` trasporta in chiaro anche il token. Usa una rete privata o un proxy TLS con `wss://` e limita l'accesso alla porta. Compila sempre `auth_tokens`: lasciarla vuota disattiva l'autenticazione. Ogni figlia deve avere un ID diverso; la madre tiene una sola connessione per ID.
 
-## Avvio
+## Prima prova su demo
 
-Per la prima prova usa conti demo, con il master senza posizioni aperte sul simbolo. I ticket sono tenuti in memoria: prima di riavviare un processo con operazioni in corso, leggi i [limiti sui riavvii](#limiti-noti). Tieni la [dashboard sulla rete privata](#sicurezza).
+Parti con il master senza posizioni aperte sul simbolo. Dalla cartella del progetto sulla VPS madre:
 
-Lancia prima la madre sulla sua VPS e poi la figlia sulla propria, partendo in entrambi i casi dalla cartella del progetto. Ciascun programma scrive in `logs` e cerca `config.yaml` nella cartella da cui lo avvii. Per indicargli un altro file puoi impostare `CONFIG_PATH`.
-
-```
+```powershell
 cd mother\orchestrator
 python main.py
 ```
 
-```
+Poi, su ciascuna VPS figlia:
+
+```powershell
 cd child\receiver
 python main.py
 ```
 
-La figlia collega prima tutti i conti, poi si connette alla madre e le manda lo stato delle coppie ogni `status_interval` secondi. Se la madre non risponde o chiude la connessione, la figlia riprova da sola con un'attesa che parte da 5 secondi e raddoppia fino a 60.
+Ogni programma cerca `config.yaml` nella propria cartella, a meno che tu non imposti `CONFIG_PATH`. I campi mancanti bloccano l'avvio; un percorso MT5 inesistente produce solo un avviso. Guarda i log prima di provare un ordine: se un conto non si collega all'avvio, il programma non riprova il login. Una figlia può quindi copiare su un lato della coppia senza avere l'altro collegato.
 
-I log vanno a console e in `logs\mother_AAAAMMGG.log` o `logs\child_AAAAMMGG.log`, con la data di avvio. I processi MT5 della figlia scrivono solo in console.
+Se cade solo il WebSocket, la figlia prova a ricollegarsi dopo 5 secondi, poi raddoppia l'attesa fino a 60. **Non recupera i segnali passati mentre era offline.** I log giornalieri prendono il nome dalla data di avvio (`logs\mother_AAAAMMGG.log` o `logs\child_AAAAMMGG.log`); i worker MT5 scrivono in console. Con Ctrl+C la figlia aspetta che il segnale in corso finisca, poi scollega i conti.
 
-Per fermare un programma basta Ctrl+C. La figlia aspetta che l'eventuale segnale in corso sia completato su prop e broker, poi chiude la connessione e scollega i conti.
+## Cosa si vede nella dashboard
 
-## Dashboard e REST API
+Apri `http://IP_MADRE:8080/dashboard` sulla rete privata, usando la tua `api_port`. Vedi le figlie collegate, le posizioni aperte e **il profitto flottante**: appena una posizione viene chiusa, il suo risultato esce dal totale. La pagina riceve un aggiornamento dopo ogni trade e ogni `status_interval` secondi (5 nell'esempio).
 
-Apri `http://IP_MADRE:8080/dashboard` dalla rete privata (se hai cambiato `api_port`, usa quella porta). Vedrai quali figlie sono collegate e quali posizioni sono aperte sui conti prop e broker. **Il totale è il profitto flottante**: quando chiudi una posizione, il suo risultato scompare dal totale. Non è lo storico dei guadagni.
+Se ti servono i dati direttamente, su `/docs` trovi l'API di FastAPI. Le chiamate più utili sono:
 
-La pagina riceve gli aggiornamenti da `/ws/dashboard`: uno ogni `status_interval` secondi da ciascuna figlia e uno dopo ogni trade. Le aperture, le chiusure e le modifiche di TP/SL sul master generano anche una notifica.
+| GET | Cosa trovi |
+| --- | --- |
+| `/`, `/api/connected` | Stato del servizio e ID delle figlie collegate. |
+| `/api/summary` | Conteggi e profitti flottanti di prop e broker. |
+| `/api/vps`, `/api/vps/{vps_id}` | Stato delle figlie e delle loro coppie, anche offline; un ID mai registrato restituisce 404. |
+| `/api/master/positions`, `/api/signals` | Posizioni del master all'ultimo controllo e segnali di apertura ancora attivi. I segnali conservano TP e SL dell'apertura. |
+| `/api/history?limit=100` | Ultimi risultati mandati dalle figlie. La madre ne tiene al massimo 1000 in memoria. |
 
-| Endpoint (GET) | Contenuto |
-|---|---|
-| `/` | stato del servizio |
-| `/api/summary` | riepilogo: figlie online e totali, segnali attivi, numero di posizioni di master, prop e broker, profitto flottante di prop e broker e la loro somma |
-| `/api/vps` | stato di tutte le figlie, anche offline, con le loro coppie |
-| `/api/vps/{vps_id}` | stato di una figlia, 404 se non si è ancora collegata |
-| `/api/signals` | segnali di apertura delle posizioni del master non ancora chiuse, con TP e SL com'erano all'apertura |
-| `/api/master/positions` | posizioni del master su `master.symbol` all'ultimo controllo, con prezzo corrente e profitto |
-| `/api/history?limit=100` | ultimi risultati dei trade inviati dalle figlie (ne restano in memoria al massimo 1000) |
-| `/api/connected` | `vps_id` delle figlie connesse in questo momento |
+La dashboard usa `/ws/dashboard`. Sul WebSocket tra madre e figlie, invece, passano i segnali di trading e le risposte delle singole coppie. Il formato JSON e i tipi di messaggio sono in [shared/protocol.py](shared/protocol.py).
 
-FastAPI genera anche la documentazione su `/docs`. Lo stato è solo in memoria: al riavvio della madre riparte da zero.
+## Prima di riavviare
 
-## Protocollo
+La copia segue aperture, chiusure **totali** e modifiche di TP/SL sul simbolo del master. Una chiusura parziale non viene copiata. Un ordine pendente arriva alle figlie solo se viene eseguito sul master.
 
-Madre e figlie si scambiano messaggi JSON nella forma `{"type": ..., "payload": ..., "timestamp": ...}`. La figlia apre la connessione con un messaggio `auth` (`vps_id` e `token`) e la madre risponde con `auth_ok`, oppure con `auth_failed` e chiude.
+I ticket vivono in memoria. Se riavvii una figlia mentre ha posizioni aperte, perde il collegamento con i ticket del master: quelle posizioni vanno gestite a mano. Se riavvii la madre, al primo controllo rivede le posizioni aperte come nuove. Una figlia già collegata che conosce il ticket lo ignora; una che riceve il segnale e non lo conosce può aprire al prezzo del momento. Ecco perché conviene riavviare la madre a posizioni chiuse.
 
-Poi la madre manda i `trade_signal`, con `signal_id`, `action` (open, close o modify), `master_ticket`, `symbol`, `direction`, `volume`, `tp` e `sl`, e ogni 30 secondi un `ping`. La figlia manda lo `status_update` periodico, un `trade_result` dopo ogni segnale con l'esito su ogni coppia, il `pong` in risposta al ping e un `error` quando un segnale non è valido o la sua esecuzione si interrompe.
+Provalo su conti demo prima di usare soldi veri. Puoi perdere su entrambi i lati e non do garanzie sul risultato. Leggi anche le regole della tua prop firm: copy trading e coperture tra conti possono costarti la challenge o il payout.
 
-## Sicurezza
-
-REST API e dashboard non hanno autenticazione, accettano richieste da qualunque origine e ascoltano su tutte le interfacce. Mostrano login, saldi, posizioni e profitti dei conti, quindi la `api_port` va tenuta chiusa nel firewall e raggiunta solo tramite VPN o tunnel SSH.
-
-Le figlie si autenticano con i token di `auth_tokens`. Con la lista vuota chiunque può collegarsi, e la madre lo segnala nel log all'avvio. Il token non è legato al `vps_id`, e una nuova connessione con lo stesso `vps_id` sostituisce quella precedente.
-
-Il WebSocket della madre è in chiaro (`ws://`), quindi token e segnali viaggiano senza cifratura. Conviene aprire la `websocket_port` solo agli IP delle figlie, oppure usare una VPN o un reverse proxy TLS davanti alla madre (nel caso del proxy, `mother_url` inizia con `wss://`).
-
-`config.yaml`, `config.enc`, `config.key` e `logs/` sono in `.gitignore` e non vanno mai committati né condivisi.
-
-## Limiti noti
-
-- Si copia un solo simbolo: le posizioni del master su simboli diversi da `master.symbol` vengono ignorate.
-- Si copiano solo le posizioni: aperture, chiusure totali e modifiche di TP/SL. Le chiusure parziali del master non vengono replicate, e un suo ordine pendente arriva alle figlie solo quando viene eseguito, come apertura a mercato.
-- I segnali non vengono salvati: una figlia disconnessa quando arriva un segnale lo perde.
-- Se all'avvio la connessione a un conto MT5 fallisce, nessuno dei due programmi ci riprova. La madre resta accesa ma non controlla il master e non manda segnali. La figlia lavora con i conti collegati, anche quando nella stessa coppia l'altro conto è fermo e la copertura resta a metà. Dopo ogni avvio conviene controllare nel log che tutti i conti risultino connessi.
-- L'associazione tra ticket del master e ticket di prop e broker è solo in memoria. Una figlia riavviata con posizioni aperte non le riconosce più: modifiche e chiusura del master non arrivano a quelle posizioni, che vanno gestite a mano.
-- Quando la madre riparte, tratta come nuove le posizioni già aperte sul master e ne rimanda l'apertura. Di solito il segnale va perso, perché il primo controllo avviene prima che le figlie si ricolleghino. Se arriva, una figlia che ha già quel ticket lo ignora, mentre una che non lo conosce apre una posizione nuova al prezzo del momento. Le figlie rimaste accese continuano comunque a ricevere modifiche e chiusura di quelle posizioni. Per sicurezza conviene riavviare la madre quando il master non ha posizioni aperte sul simbolo.
-
-## Avvertenze
-
-Il trading con denaro reale comporta rischi e si possono perdere soldi su entrambi i lati della copertura. Non do garanzie di alcun tipo: il software va provato a lungo su conti demo prima di usarlo su conti reali.
-
-Molte prop firm vietano nei loro termini il copy trading, l'hedging tra conti diversi o le posizioni opposte su conti esterni, e possono annullare la challenge o negare il payout. Prima di usarlo vanno lette le regole della propria prop firm.
-
-## Licenza
-
-Nessuna licenza: tutti i diritti riservati.
+Tutti i diritti riservati. Il progetto non ha una licenza di riutilizzo.
