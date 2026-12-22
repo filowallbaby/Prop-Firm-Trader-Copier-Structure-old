@@ -6,7 +6,7 @@ Sulla VPS del master gira la [madre](mother/orchestrator). Guarda le posizioni a
 
 ## Perché sul broker arriva un decimo di lotto?
 
-Nella [coppia di esempio](child/receiver/config.sample.yaml), `recovery_amount` vale 1000 e `challenge_amount` vale 100000. Il moltiplicatore del broker è `(1000 * 10) / 100000`, cioè 0,1. L'idea è che, a parità di dimensione del contratto, una perdita del 10% sulla challenge corrisponda sul broker a un guadagno vicino a `recovery_amount`. Il conto non tiene conto di spread, commissioni e swap. Inoltre ogni terminale arrotonda il volume al passo consentito e rispetta i lotti minimi e massimi: se il calcolo dà 0,003 ma il minimo è 0,01, sul broker parte 0,01.
+Nella [coppia di esempio](child/receiver/config.sample.yaml), `recovery_amount` vale 1000 e `challenge_amount` vale 100000. Il moltiplicatore del broker è `(1000 * 10) / 100000`, cioè 0,1. L'idea è che, a parità di dimensione del contratto, una perdita del 10% sulla challenge corrisponda sul broker a un guadagno vicino a `recovery_amount`. Spread, commissioni e swap restano fuori dal calcolo. Inoltre ogni terminale arrotonda il volume al passo consentito e rispetta i lotti minimi e massimi: se il calcolo dà 0,003 ma il minimo è 0,01, sul broker parte 0,01.
 
 Sul prop, take profit e stop loss restano quelli del master. Sul broker sono scambiati: se sul master imposto solo il take profit, il broker riceve solo lo stop loss. Funziona così anche quando modifico una posizione già aperta.
 
@@ -54,7 +54,7 @@ python encrypt_config.py child\receiver\config.yaml
 
 Lo script scrive `config.enc` accanto al file YAML e crea `config.key` se manca. Il programma cerca prima il file cifrato. Dopo averlo verificato puoi togliere il YAML in chiaro; per aggiornare i dati, ricrealo e rilancia lo script con `--force`. La chiave deve restare privata: chi ha sia il file sia la chiave può leggere le password. I config locali, la chiave e i log sono già in `.gitignore`.
 
-La dashboard e la REST API mostrano login, saldi e posizioni senza chiedere una password. Ascoltano su tutte le interfacce e accettano richieste da qualunque origine: tieni `api_port` chiusa a Internet e accedi via VPN o tunnel SSH. Per il collegamento alle figlie, `ws://` trasporta in chiaro anche il token. Usa una rete privata o un proxy TLS con `wss://` e limita l'accesso alla porta. Compila sempre `auth_tokens`: lasciarla vuota disattiva l'autenticazione. Ogni figlia deve avere un ID diverso; la madre tiene una sola connessione per ID.
+La dashboard e la REST API mostrano login, saldi e posizioni senza chiedere una password. Ascoltano su tutte le interfacce e accettano richieste da qualunque origine: tieni `api_port` chiusa a Internet e accedi via VPN o tunnel SSH. Per il collegamento alle figlie, `ws://` trasporta in chiaro anche il token. Usa una rete privata o un proxy TLS con `wss://` e limita l'accesso alla porta. Compila sempre `auth_tokens`: lasciarla vuota disattiva l'autenticazione. Il token non è legato al singolo ID: dai a ogni figlia un ID diverso, perché la madre tiene una sola connessione per ID.
 
 ## Prima prova su demo
 
@@ -74,7 +74,7 @@ python main.py
 
 Ogni programma cerca `config.yaml` nella propria cartella, a meno che tu non imposti `CONFIG_PATH`. I campi mancanti bloccano l'avvio; un percorso MT5 inesistente produce solo un avviso. Guarda i log prima di provare un ordine: se un conto non si collega all'avvio, il programma non riprova il login. Una figlia può quindi copiare su un lato della coppia senza avere l'altro collegato.
 
-Se cade solo il WebSocket, la figlia prova a ricollegarsi dopo 5 secondi, poi raddoppia l'attesa fino a 60. **Non recupera i segnali passati mentre era offline.** I log giornalieri prendono il nome dalla data di avvio (`logs\mother_AAAAMMGG.log` o `logs\child_AAAAMMGG.log`); i worker MT5 scrivono in console. Con Ctrl+C la figlia aspetta che il segnale in corso finisca, poi scollega i conti.
+Se cade solo il WebSocket, la figlia prova a ricollegarsi dopo 5 secondi, poi raddoppia l'attesa fino a 60. **Non recupera i segnali passati mentre era offline.** Madre e figlie scrivono in console e in un file con la data di avvio: `logs\mother_AAAAMMGG.log` o `logs\child_AAAAMMGG.log`. I worker MT5 scrivono solo in console. Con Ctrl+C la figlia aspetta che il segnale in corso finisca, poi scollega i conti.
 
 ## Cosa si vede nella dashboard
 
