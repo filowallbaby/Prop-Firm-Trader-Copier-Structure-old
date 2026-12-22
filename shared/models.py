@@ -1,5 +1,5 @@
-"""Dataclass ed enum condivisi tra madre e figlie.
-Per ora il codice usa solo le classi di configurazione delle coppie.
+"""Modelli per conti, coppie MT5, segnali e posizioni.
+La figlia usa le classi di configurazione per leggere le coppie dal file YAML.
 """
 
 from dataclasses import dataclass, field
