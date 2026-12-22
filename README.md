@@ -1,53 +1,18 @@
-# Prop Firm Trader Copier Structure
+# PropTrade: un master MT5, due conti per coppia
 
-Copy trading da un conto MetaTrader 5, il master, verso più coppie di conti prop/broker distribuite su diverse VPS Windows. Ogni operazione del master viene copiata 1:1 sul conto prop e aperta in direzione opposta, con volume ridotto, su un conto broker di copertura.
+Ho scritto PropTrade per copiare le operazioni del mio conto master. Un esempio con i valori della [configurazione di prova](child/receiver/config.sample.yaml): se il master apre **1 lotto long**, il conto prop apre **1 lotto long** e il broker **0,1 lotti short**. Quando il master chiude la posizione, il programma prova a chiuderle entrambe. Nei log e nella dashboard trovi il nome PropTrade.
 
-L'ho scritto per il mio trading personale e lo pubblico così com'è. Nei log e nella dashboard il programma si chiama PropTrade.
+Sulla VPS del master gira la [madre](mother/orchestrator). Controlla un solo simbolo e manda alle [figlie](child/receiver) un messaggio quando vede un'apertura, una chiusura totale o un cambio di take profit o stop loss. Ogni figlia gestisce le coppie prop/broker della sua VPS. Ogni conto ha un terminale MT5 e un processo propri: la libreria Python può lavorare con un solo terminale per processo.
 
-## Come funziona
+## Da dove vengono gli 0,1 lotti
 
-La madre (`mother/orchestrator`) gira sulla VPS del conto master. Ogni `check_interval` secondi legge le posizioni del master su `master.symbol`, riconosce aperture, chiusure e modifiche di TP/SL e le invia come segnali alle figlie via WebSocket. Espone anche la REST API e la dashboard (`dashboard/frontend`).
+Per ogni coppia, il volume del broker è quello del master moltiplicato per `(recovery_amount * 10) / challenge_amount`. Nell'esempio, `1000 * 10 / 100000 = 0,1` (nel file YAML i decimali si scrivono col punto). A parità di dimensione del contratto, a una perdita del 10% sul capitale della challenge corrisponderebbe sul broker un guadagno di circa `recovery_amount`, prima di spread, commissioni e swap.
 
-Le figlie (`child/receiver`) girano sulle altre VPS: ognuna si collega alla madre e replica i segnali sulle proprie coppie prop/broker. Ogni conto MT5 gira in un processo separato, perché la libreria MetaTrader5 lavora con un solo terminale per processo.
+Il conto prop copia il take profit e lo stop loss del master. Sul broker sono scambiati perché il verso è opposto: se il master imposta solo il take profit, il broker riceve solo lo stop loss. Vale anche per le modifiche successive.
 
-Quando il master apre una posizione, su ogni coppia il conto prop ne apre una nella stessa direzione, con lo stesso volume, TP e SL. Il conto broker ne apre invece una in direzione opposta, con volume `volume_master * volume_ratio` e TP/SL scambiati: il TP del broker è lo SL del master e viceversa, quindi se il master ha solo il TP il broker riceve solo lo SL, e se ha solo lo SL riceve solo il TP. Le modifiche di TP/SL seguono la stessa regola. Quando il master chiude, la figlia chiude le posizioni su entrambi i conti.
+Prima di inviare un ordine, ogni conto adatta i lotti al minimo, al massimo e al passo consentiti dal proprio broker, arrotondando per difetto al passo. Se il minimo è 0,01 lotti, con un ordine molto piccolo il rapporto effettivo può quindi essere diverso da quello configurato.
 
-Il volume ratio si calcola per ogni coppia:
-
-```
-volume_ratio = (recovery_amount * 10) / challenge_amount
-```
-
-Con i valori di `child/receiver/config.sample.yaml` (recovery 1000, challenge 100000) il ratio è 0.1: se il master apre 1.0 lotto long, il conto prop apre 1.0 long e il broker 0.1 short. In pratica, se il conto prop perde il 10% di `challenge_amount`, il broker guadagna circa `recovery_amount` (con lo stesso contract size sui due conti e senza contare spread, commissioni e swap).
-
-Prima di inviare l'ordine ogni conto adatta il volume a minimo, massimo e passo del simbolo sul proprio broker, arrotondando per difetto al passo. Con volumi piccoli il lotto del broker può finire al minimo consentito (per esempio 0.01) e non essere più proporzionale.
-
-La figlia non usa il simbolo contenuto nel segnale: ogni conto opera sul `prop_symbol` o `broker_symbol` della sua coppia, che deve quindi essere lo stesso strumento di `master.symbol`. Se il broker usa un nome diverso (`XAUUSD.a`, `XAUUSDm`, `GOLD` e simili) il worker prova da solo le varianti più comuni. Il simbolo scelto compare nel log della figlia e nella dashboard, e al primo avvio conviene controllarlo.
-
-## Struttura del progetto
-
-```
-mother/orchestrator/     VPS madre
-  main.py                avvio: monitor MT5, server WebSocket, REST API
-  config.py              caricamento e validazione del config
-  mt5_monitor.py         controllo delle posizioni del master
-  websocket_server.py    connessioni e autenticazione delle figlie
-  rest_api.py            REST API e dashboard
-  state_manager.py       stato in memoria: VPS, segnali, posizioni e storico
-  config.sample.yaml
-child/receiver/          VPS figlia
-  main.py                avvio: coppie MT5 e connessione alla madre
-  config.py              caricamento e validazione del config
-  websocket_client.py    connessione alla madre con riconnessione
-  pair_manager.py        logica delle coppie prop/broker
-  mt5_worker.py          un processo per ogni conto MT5
-  config.sample.yaml
-shared/                  modelli, protocollo e cifratura del config
-dashboard/frontend/      index.html, style.css, app.js
-generate_tokens.py       genera i token per le figlie
-encrypt_config.py        cripta un config.yaml in config.enc
-requirements.txt
-```
+Imposta `prop_symbol` e `broker_symbol` sullo stesso strumento di `master.symbol`: la figlia usa i nomi della coppia, non quello che arriva nel segnale. Se il broker chiama l'oro `XAUUSD.a`, `XAUUSDm` o `GOLD`, il worker prova alcune varianti. Al primo avvio controlla il nome scelto nel log o nella dashboard.
 
 ## Requisiti
 
@@ -56,12 +21,12 @@ requirements.txt
 - Un'installazione separata di MetaTrader 5 per ogni conto: una per il master sulla madre e due per ogni coppia sulle figlie. Nel config va il percorso del `terminal64.exe` di ciascuna, e la figlia non parte se due conti usano lo stesso percorso.
 - Algo Trading attivo nei terminali di prop e broker, altrimenti gli ordini vengono rifiutati.
 
-Dalla cartella principale del progetto:
+Apri PowerShell nella cartella del progetto, su ogni VPS:
 
-```
+```powershell
 python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
 ## Configurazione
@@ -130,7 +95,9 @@ Lo script scrive `config.enc` nella stessa cartella del file YAML e, se non esis
 
 ## Avvio
 
-Conviene avviare prima la madre e poi le figlie. Ogni programma va lanciato dalla propria cartella: lì crea la cartella `logs` e cerca `config.yaml`, a meno che la variabile d'ambiente `CONFIG_PATH` indichi un altro file.
+Per la prima prova usa conti demo, con il master senza posizioni aperte sul simbolo. I ticket sono tenuti in memoria: prima di riavviare un processo con operazioni in corso, leggi i [limiti sui riavvii](#limiti-noti). Tieni la [dashboard sulla rete privata](#sicurezza).
+
+Lancia prima la madre sulla sua VPS e poi la figlia sulla propria, partendo in entrambi i casi dalla cartella del progetto. Ciascun programma scrive in `logs` e cerca `config.yaml` nella cartella da cui lo avvii. Per indicargli un altro file puoi impostare `CONFIG_PATH`.
 
 ```
 cd mother\orchestrator
@@ -150,7 +117,9 @@ Per fermare un programma basta Ctrl+C. La figlia aspetta che l'eventuale segnale
 
 ## Dashboard e REST API
 
-La dashboard è su `http://IP_MADRE:8080/dashboard` (la porta è `api_port`) e mostra lo stato delle figlie e le posizioni aperte su prop e broker. Riceve i dati dal WebSocket `/ws/dashboard` e si aggiorna ogni volta che una figlia invia il suo stato, cioè ogni `status_interval` secondi e subito dopo ogni trade; a ogni apertura, chiusura o modifica di TP/SL del master mostra anche una notifica. I profitti mostrati sono solo quelli flottanti delle posizioni ancora aperte: quando una posizione si chiude, il suo risultato esce dai totali.
+Apri `http://IP_MADRE:8080/dashboard` dalla rete privata (se hai cambiato `api_port`, usa quella porta). Vedrai quali figlie sono collegate e quali posizioni sono aperte sui conti prop e broker. **Il totale è il profitto flottante**: quando chiudi una posizione, il suo risultato scompare dal totale. Non è lo storico dei guadagni.
+
+La pagina riceve gli aggiornamenti da `/ws/dashboard`: uno ogni `status_interval` secondi da ciascuna figlia e uno dopo ogni trade. Le aperture, le chiusure e le modifiche di TP/SL sul master generano anche una notifica.
 
 | Endpoint (GET) | Contenuto |
 |---|---|
