@@ -88,10 +88,8 @@ class SystemState:
                 self._vps_states[vps_id].last_heartbeat = datetime.now(timezone.utc)
 
     def update_vps_positions(self, vps_id: str, positions_data: dict) -> None:
-        """Per ora non fa nulla: i position_update delle figlie vengono ignorati."""
-        with self._lock:
-            if vps_id in self._vps_states:
-                pass
+        """Le posizioni arrivano già in status_update. Un position_update separato non cambia lo stato."""
+        return None
 
     def get_all_vps_states(self) -> List[dict]:
         """Restituisce lo stato di tutte le VPS, con il profitto netto già calcolato."""
