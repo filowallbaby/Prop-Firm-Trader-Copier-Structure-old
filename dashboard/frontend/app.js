@@ -62,17 +62,17 @@ class PropTradeDashboard {
         this.elements.lastUpdate.textContent = new Date().toLocaleTimeString();
     }
 
-    updateSummary(s) {
-        this.elements.vpsOnline.textContent = `${s.vps_online}/${s.vps_total}`;
-        this.elements.activeSignals.textContent = s.active_signals;
-        this.setProfit(this.elements.propProfit, s.total_prop_profit);
-        this.setProfit(this.elements.brokerProfit, s.total_broker_profit);
-        this.setProfit(this.elements.netProfit, s.net_profit);
+    updateSummary(summary) {
+        this.elements.vpsOnline.textContent = `${summary.vps_online}/${summary.vps_total}`;
+        this.elements.activeSignals.textContent = summary.active_signals;
+        this.setProfit(this.elements.propProfit, summary.total_prop_profit);
+        this.setProfit(this.elements.brokerProfit, summary.total_broker_profit);
+        this.setProfit(this.elements.netProfit, summary.net_profit);
     }
 
-    setProfit(el, value) {
-        el.textContent = this.fmtProfit(value);
-        el.className = 'card-value ' + this.plClass(value);
+    setProfit(element, value) {
+        element.textContent = this.fmtProfit(value);
+        element.className = 'card-value ' + this.plClass(value);
     }
 
     updateVPS(list) {
@@ -88,7 +88,7 @@ class PropTradeDashboard {
         const net = (Number(vps.total_prop_profit) || 0) + (Number(vps.total_broker_profit) || 0);
         const pairs = vps.pairs || [];
         const pairsHtml = pairs.length
-            ? pairs.map(p => this.pairRow(p)).join('')
+            ? pairs.map(pair => this.pairRow(pair)).join('')
             : `<div class="empty-state-inline">${this.infoIconHtml}<span>No pairs reported</span></div>`;
 
         return `
@@ -146,20 +146,20 @@ class PropTradeDashboard {
         this.elements.positionsBody.innerHTML = rows.length ? rows.join('') : this.emptyPositionsHtml;
     }
 
-    positionRow(vpsId, pairId, account, login, pos) {
-        const isLong = pos.type === 'long';
+    positionRow(vpsId, pairId, accountType, login, position) {
+        const isLong = position.type === 'long';
         return `
             <tr>
                 <td>${escapeHtml(vpsId)}</td>
                 <td>${escapeHtml(pairId)}</td>
                 <td>${escapeHtml(login)}</td>
-                <td><span class="account-type ${account}">${account}</span></td>
-                <td>${escapeHtml(pos.symbol)}</td>
+                <td><span class="account-type ${accountType}">${accountType}</span></td>
+                <td>${escapeHtml(position.symbol)}</td>
                 <td class="${isLong ? 'direction-long' : 'direction-short'}">${isLong ? 'LONG' : 'SHORT'}</td>
-                <td>${escapeHtml(this.fmtVolume(pos.volume))}</td>
-                <td>${escapeHtml(this.fmtPrice(pos.open_price))}</td>
-                <td>${escapeHtml(this.fmtPrice(pos.current_price))}</td>
-                <td class="profit-cell ${this.plClass(pos.profit)}">${escapeHtml(this.fmtProfit(pos.profit))}</td>
+                <td>${escapeHtml(this.fmtVolume(position.volume))}</td>
+                <td>${escapeHtml(this.fmtPrice(position.open_price))}</td>
+                <td>${escapeHtml(this.fmtPrice(position.current_price))}</td>
+                <td class="profit-cell ${this.plClass(position.profit)}">${escapeHtml(this.fmtProfit(position.profit))}</td>
             </tr>
         `;
     }
